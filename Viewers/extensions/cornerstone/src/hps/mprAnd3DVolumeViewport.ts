@@ -3,7 +3,9 @@ import { HYDRATE_SEG_SYNC_GROUP, VOI_SYNC_GROUP } from './mpr';
 export const mprAnd3DVolumeViewport = {
   id: 'mprAnd3DVolumeViewport',
   locked: true,
-  name: 'mpr',
+  name: 'MPR + 3D',
+  icon: 'layout-advanced-3d-four-up',
+  isPreset: true,
   createdDate: '2023-03-15T10:29:44.894Z',
   modifiedDate: '2023-03-15T10:29:44.894Z',
   availableTo: {},
@@ -21,7 +23,7 @@ export const mprAnd3DVolumeViewport = {
               value: true,
             },
           },
-          required: true,
+          required: false,
         },
         {
           attribute: 'Modality',
@@ -30,7 +32,7 @@ export const mprAnd3DVolumeViewport = {
               value: 'CT',
             },
           },
-          required: true,
+          required: false,
         },
       ],
     },

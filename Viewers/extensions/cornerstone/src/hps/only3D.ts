@@ -23,7 +23,7 @@ export const only3D = {
               value: true,
             },
           },
-          required: true,
+          required: false,
         },
       ],
     },
