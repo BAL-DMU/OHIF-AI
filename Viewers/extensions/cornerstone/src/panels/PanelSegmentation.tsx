@@ -150,7 +150,9 @@ export default function PanelSegmentation({ children }: withAppTypes) {
     },
   };
 
-  // Generate export options
+  // Generate export options — allow export whenever the labelmap has valid
+  // referenced images with DICOM metadata, even if the source series isn't
+  // fully reconstructable (e.g. variable slice spacing).
   const exportOptions = segmentationsWithRepresentations.map(({ segmentation }) => {
     const { representationData, segmentationId } = segmentation;
     const { Labelmap } = representationData;
@@ -160,23 +162,16 @@ export default function PanelSegmentation({ children }: withAppTypes) {
     }
 
     const referencedImageIds = Labelmap.referencedImageIds;
-    const firstImageId = referencedImageIds[0];
-    const instance = metaData.get('instance', firstImageId);
-
-    if (!instance) {
+    if (!referencedImageIds?.length) {
       return { segmentationId, isExportable: false };
     }
 
-    const SOPInstanceUID = instance.SOPInstanceUID || instance.SopInstanceUID;
-    const SeriesInstanceUID = instance.SeriesInstanceUID;
-    const displaySet = displaySetService.getDisplaySetForSOPInstanceUID(
-      SOPInstanceUID,
-      SeriesInstanceUID
-    );
+    const firstImageId = referencedImageIds[0];
+    const instance = metaData.get('instance', firstImageId);
 
     return {
       segmentationId,
-      isExportable: displaySet?.isReconstructable,
+      isExportable: !!instance,
     };
   });
 

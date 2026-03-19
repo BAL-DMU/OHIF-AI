@@ -54,10 +54,16 @@ services:
     volumes:
        # Persist data
       - ./monai-label/predictions:/code/predictions
+      # Pre-downloaded model checkpoints (avoids re-downloading on every restart)
+      - ./checkpoints:/code/checkpoints
+      # Hugging Face cache for MedGemma (persists across container rebuilds)
+      - ./hf_cache:/root/.cache/huggingface
     environment:
       - CUDA_VISIBLE_DEVICES=0
       - NVIDIA_VISIBLE_DEVICES=all  # This exposes all GPUs to the container
       - NVIDIA_DRIVER_CAPABILITIES=all
+      - HF_TOKEN=${HF_TOKEN:-}
+      - ENABLE_MEDGEMMA=${ENABLE_MEDGEMMA:-false}
     #  - NVIDIA_DRIVER_CAPABILITIES=compute,utility  # Required driver capabilities for GPU use
     deploy:
       resources:

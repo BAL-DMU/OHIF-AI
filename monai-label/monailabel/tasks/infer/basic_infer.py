@@ -138,20 +138,31 @@ else:
 
 predictor_med = build_sam2_video_predictor_npz(medsam2_model_cfg, medsam2_checkpoint, vos_optimized=False)
 
-import transformers
+ENABLE_MEDGEMMA = os.environ.get("ENABLE_MEDGEMMA", "true").lower() in ("true", "1", "yes")
 
-os.environ["HF_TOKEN"] = ""
+gem_processor = None
+gem_model = None
 
-gem_model_id = "google/medgemma-1.5-4b-it"
+if ENABLE_MEDGEMMA:
+    import transformers
 
-gem_model_kwargs = dict(
-    dtype=torch.bfloat16,
-    device_map="auto",
-    offload_buffers=True,
-)
+    if os.environ.get("HF_TOKEN"):
+        pass  # HF_TOKEN already set via environment (docker-compose / .env)
+    else:
+        os.environ["HF_TOKEN"] = ""
 
-gem_processor = transformers.AutoProcessor.from_pretrained(gem_model_id, use_fast=True,  **gem_model_kwargs)
-gem_model = transformers.AutoModelForImageTextToText.from_pretrained(gem_model_id, **gem_model_kwargs)
+    gem_model_id = "google/medgemma-1.5-4b-it"
+
+    gem_model_kwargs = dict(
+        dtype=torch.bfloat16,
+        device_map="auto",
+        offload_buffers=True,
+    )
+
+    gem_processor = transformers.AutoProcessor.from_pretrained(gem_model_id, use_fast=True,  **gem_model_kwargs)
+    gem_model = transformers.AutoModelForImageTextToText.from_pretrained(gem_model_id, **gem_model_kwargs)
+else:
+    print("MedGemma disabled (ENABLE_MEDGEMMA != true). Report generation will not be available.")
 
 logger = logging.getLogger(__name__)
 
@@ -540,6 +551,9 @@ class BasicInferTask(InferTask):
             logger.info(f"interactions in _session_used_interactions: {self._session_used_interactions}")
 
             if nnInter == "medGemma":
+                if gem_model is None or gem_processor is None:
+                    logger.error("MedGemma is disabled (ENABLE_MEDGEMMA=false or insufficient VRAM). Cannot generate reports.")
+                    return "MedGemma is not available. Set ENABLE_MEDGEMMA=true and provide a GPU with >= 35GB VRAM.", final_result_json
                 if len(data['texts'])==1 and data['texts'][0]!='' and data['texts'][0]!={}:
                     query = data['texts'][0]
                     # Convert image to RGB slices and MAX slice = 85

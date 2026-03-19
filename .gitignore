@@ -257,6 +257,11 @@ monai-label/checkpoints/*
 monai-label/data/*
 monai-label/predictions/*
 
+# Pre-downloaded model checkpoints and HF cache (large files)
+checkpoints/
+hf_cache/
+.env
+
 # XNAT
 xnat-docker/postgres-data
 xnat-docker/xnat-data
