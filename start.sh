@@ -38,11 +38,15 @@ if [ ! -d "${CHECKPOINTS_DIR}" ] || [ ! -f "${CHECKPOINTS_DIR}/sam2.1_hiera_tiny
     exit 1
 fi
 
+# Ensure TotalSegmentator cache directory exists for volume mount
+mkdir -p "${CHECKPOINTS_DIR}/totalsegmentator"
+
 echo "============================================"
 echo " OHIF-AI — Starting services"
 echo "============================================"
 echo ""
 echo " Checkpoints : ${CHECKPOINTS_DIR}"
+echo " TS Cache    : ${CHECKPOINTS_DIR}/totalsegmentator"
 echo " HF_TOKEN    : ${HF_TOKEN:+set}${HF_TOKEN:-NOT SET (MedGemma will fail)}"
 echo ""
 

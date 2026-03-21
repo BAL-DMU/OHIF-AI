@@ -17,10 +17,12 @@ RUN apt update -y && apt install -y openslide-tools build-essential python3-pip 
 WORKDIR /code
 RUN mkdir -p /install
 RUN mkdir -p /install-3
+RUN mkdir -p /install-medsam2-anatomy
 
 COPY ./monai-label/requirements.txt ./
 COPY ./sam2/. /install/
 COPY ./sam3/. /install-3/
+COPY ./medsam2-anatomy/. /install-medsam2-anatomy/
 
 RUN mkdir -p /code/assets
 COPY ./sam3/assets/bpe_simple_vocab_16e6.txt.gz /code/assets/
@@ -30,7 +32,9 @@ ENV LD_LIBRARY_PATH=$LD_LIBRARY_PATH:"/usr/local/nvidia/lib64"
 RUN pip install --upgrade pip setuptools wheel
 RUN pip install -e /install/.
 RUN pip install -e /install-3/.
+RUN pip install -e /install-medsam2-anatomy/.
 RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir "dicom2nifti<2.5.0"
 #RUN pip install emoji ddd-dataset
 #RUN pip install "git+https://github.com/lvis-dataset/lvis-api.git"
 
@@ -64,5 +68,10 @@ ENV PATH=$PATH":/code/monailabel/scripts"
 
 ENV PYTHONPATH=/code:$PYTHONPATH
 RUN python -m monailabel.main apps --download --name radiology --output /code/apps
+
+COPY ./monai-label/entrypoint.sh /code/entrypoint.sh
+RUN sed -i 's/\r$//' /code/entrypoint.sh && chmod +x /code/entrypoint.sh
+
 EXPOSE 8002
+ENTRYPOINT ["/code/entrypoint.sh"]
 CMD ["python", "-m", "monailabel.main", "start_server", "--app", "/code/apps/radiology", "--studies", "http://orthanc:8042/dicom-web", "--conf", "models", "segmentation", "--conf", "use_pretrained_model", "false", "-p", "8002"]

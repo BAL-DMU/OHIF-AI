@@ -261,6 +261,7 @@ monai-label/predictions/*
 checkpoints/
 hf_cache/
 .env
+totalsegmentator_cache/
 
 # XNAT
 xnat-docker/postgres-data

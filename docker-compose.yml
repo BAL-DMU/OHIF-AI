@@ -58,6 +58,8 @@ services:
       - ./checkpoints:/code/checkpoints
       # Hugging Face cache for MedGemma (persists across container rebuilds)
       - ./hf_cache:/root/.cache/huggingface
+      # TotalSegmentator nnU-Net model cache (persists across container rebuilds)
+      - ./checkpoints/totalsegmentator:/root/.totalsegmentator
     environment:
       - CUDA_VISIBLE_DEVICES=0
       - NVIDIA_VISIBLE_DEVICES=all  # This exposes all GPUs to the container

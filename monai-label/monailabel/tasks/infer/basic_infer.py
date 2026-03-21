@@ -464,6 +464,60 @@ class BasicInferTask(InferTask):
             logger.info("Reset nninter")
             return f'/code/predictions/reset.nii.gz', final_result_json
 
+        # --- MedSAM2 Anatomy-Prompt Segmentation (text-prompt via TotalSegmentator priors) ---
+        medsam2_value = data.get('medsam2', '')
+        if medsam2_value == 'medsam2-anatomy':
+            from monailabel.tasks.infer.medsam2_anatomy_infer import run_medsam2_anatomy_segmentation
+            import tempfile
+
+            dicom_dir = data['image'].split('.nii.gz')[0]
+            seriesInstanceUID = dicom_dir.split("/")[-1]
+            logger.info(f"MedSAM2 Anatomy — Series: {seriesInstanceUID}")
+
+            # Convert DICOM directory to NIfTI (MedSAM2 API expects .nii.gz input)
+            reader = sitk.ImageSeriesReader()
+            dicom_filenames = reader.GetGDCMSeriesFileNames(dicom_dir)
+            reader.SetFileNames(dicom_filenames)
+            dicom_img = reader.Execute()
+
+            output_dir = tempfile.mkdtemp(prefix="medsam2_anatomy_")
+            nifti_path = os.path.join(output_dir, f"{seriesInstanceUID}.nii.gz")
+            sitk.WriteImage(dicom_img, nifti_path)
+            logger.info(f"MedSAM2 Anatomy — DICOM→NIfTI: {nifti_path}")
+
+            anatomy_targets = data.get('medsam2_anatomy_targets', '')
+            anatomy_modality = data.get('medsam2_anatomy_modality', 'CT')
+            anatomy_ct_window = data.get('medsam2_anatomy_ct_window', 'bone')
+
+            seg_3d, seg_metadata = run_medsam2_anatomy_segmentation(
+                nifti_path=nifti_path,
+                output_dir=output_dir,
+                anatomy_targets=anatomy_targets,
+                modality=anatomy_modality,
+                ct_window=anatomy_ct_window,
+                dicom_image=dicom_img,
+            )
+
+            dcm_img_sample = dcmread(dicom_filenames[0], stop_before_pixels=True)
+            dcm_img_sample_2 = dcmread(dicom_filenames[1], stop_before_pixels=True)
+            instanceNumber = dcm_img_sample[0x00200013].value if 0x00200013 in dcm_img_sample.keys() else None
+            instanceNumber2 = dcm_img_sample_2[0x00200013].value if 0x00200013 in dcm_img_sample_2.keys() else None
+            flipped = instanceNumber is not None and instanceNumber2 is not None and instanceNumber > instanceNumber2
+
+            anatomy_targets_list = seg_metadata.get("anatomy_targets", [])
+            label_names = ", ".join(anatomy_targets_list)
+            elapsed_str = seg_metadata.get("elapsed", "0s")
+
+            final_result_json["flipped"] = flipped
+            final_result_json["sam_elapsed"] = elapsed_str
+            final_result_json["label_name"] = f"medsam2_anatomy_{label_names}"
+            final_result_json["prompt_info"] = f"anatomy={label_names}, modality={anatomy_modality}, ct_window={anatomy_ct_window}"
+
+            pred_binary = (seg_3d > 0).astype(np.uint8)
+
+            logger.info(f"MedSAM2 Anatomy completed — {len(anatomy_targets_list)} targets, elapsed={elapsed_str}")
+            return pred_binary, final_result_json
+
         img = None
         
         dicom_dir = data['image'].split('.nii.gz')[0]

@@ -4,7 +4,7 @@ let liveMode = true;
 let posNeg = false;
 let refineNew = false;
 let textPromptReplaceNew = false; // Replace/New toggle for Text Prompt Segmentation
-let selectedModel: 'nnInteractive' | 'sam2' | 'medsam2' | 'sam3' = 'nnInteractive'; // Model selection: nnInteractive, SAM2, MedSAM2, or SAM3
+let selectedModel: 'nnInteractive' | 'sam2' | 'medsam2' | 'sam3' | 'medsam2-anatomy' = 'nnInteractive';
 let locked = false;
 let currentActiveSegment = 1;
 let medgemmaResult: string | null = null;
@@ -12,6 +12,9 @@ let medgemmaInstruction: string = '';
 let medgemmaQuery: string = '';
 let medgemmaStartSlice: number | null = null;
 let medgemmaEndSlice: number | null = null;
+let anatomyModality: 'CT' | 'MRI' = 'CT';
+let anatomyTargets: string = '';
+let anatomyCtWindow: string = 'bone';
 
 export const toolboxState = {
   getLiveMode: () => liveMode,
@@ -40,7 +43,7 @@ export const toolboxState = {
   },
   // Model selection methods
   getSelectedModel: () => selectedModel,
-  setSelectedModel: (model: 'nnInteractive' | 'sam2' | 'medsam2' | 'sam3') => {
+  setSelectedModel: (model: 'nnInteractive' | 'sam2' | 'medsam2' | 'sam3' | 'medsam2-anatomy') => {
     selectedModel = model;
   },
   // Legacy methods for backward compatibility (deprecated)
@@ -79,6 +82,18 @@ export const toolboxState = {
   getMedgemmaEndSlice: () => medgemmaEndSlice,
   setMedgemmaEndSlice: (endSlice: number | null) => {
     medgemmaEndSlice = endSlice;
+  },
+  getAnatomyModality: () => anatomyModality,
+  setAnatomyModality: (modality: 'CT' | 'MRI') => {
+    anatomyModality = modality;
+  },
+  getAnatomyTargets: () => anatomyTargets,
+  setAnatomyTargets: (targets: string) => {
+    anatomyTargets = targets;
+  },
+  getAnatomyCtWindow: () => anatomyCtWindow,
+  setAnatomyCtWindow: (ctWindow: string) => {
+    anatomyCtWindow = ctWindow;
   },
 };
  

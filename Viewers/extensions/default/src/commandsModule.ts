@@ -296,6 +296,9 @@ const commandsModule = ({
       }
 
       const selectedModel = toolboxState.getSelectedModel();
+      if (selectedModel === 'medsam2-anatomy') {
+        return commandsManager.run('medsam2Anatomy');
+      }
       if (selectedModel === 'sam2' || selectedModel === 'medsam2' || selectedModel === 'sam3') {
         return commandsManager.run('sam2');
       }
@@ -1191,6 +1194,203 @@ const commandsModule = ({
         throw error;
       }
     },
+
+    async medsam2Anatomy() {
+      if (toolboxState.getLocked()) {
+        return;
+      }
+
+      const anatomyTargets = toolboxState.getAnatomyTargets();
+      if (!anatomyTargets || anatomyTargets.trim() === '') {
+        uiNotificationService.show({
+          title: 'MedSAM2 Anatomy',
+          message: 'Please enter anatomy targets before running segmentation.',
+          type: 'warning',
+          duration: 4000,
+        });
+        return;
+      }
+
+      const start = Date.now();
+      const { activeViewportId, viewports } = viewportGridService.getState();
+      const activeViewportSpecificData = viewports.get(activeViewportId);
+
+      const { setViewportGridState } = useViewportGridStore.getState();
+      const currentImageIdIndex = servicesManager.services.cornerstoneViewportService.getCornerstoneViewport(activeViewportId).getCurrentImageIdIndex();
+      setViewportGridState('currentImageIdIndex', currentImageIdIndex);
+      const { displaySetInstanceUIDs } = activeViewportSpecificData;
+      const displaySets = displaySetService.activeDisplaySets;
+      const displaySetInstanceUID = displaySetInstanceUIDs[0];
+      const currentDisplaySets = displaySets.filter(e => {
+        return e.displaySetInstanceUID == displaySetInstanceUID;
+      })[0];
+
+      const activeSegmentation = servicesManager.services.segmentationService.getActiveSegmentation(activeViewportId);
+      let segmentNumber = 1;
+      let segments: { [segmentIndex: string]: cstTypes.Segment } = {};
+      let segmentationId = `${csUtils.uuidv4()}`;
+      let existingSegments: { [segmentIndex: string]: cstTypes.Segment } = {};
+      let segImageIds: string[] = [];
+      let existing = false;
+
+      if (activeSegmentation !== undefined) {
+        segments = activeSegmentation.segments;
+        if (Object.values(segments).length > 0) {
+          const existingSegmentNumbers = Object.values(segments).map(e => e.segmentIndex).sort((a, b) => a - b);
+          let minAvailableNumber = 1;
+          for (let i = 0; i < existingSegmentNumbers.length; i++) {
+            if (existingSegmentNumbers[i] !== minAvailableNumber) break;
+            minAvailableNumber++;
+          }
+          segmentNumber = minAvailableNumber;
+        }
+
+        let existingseriesInstanceUid = activeSegmentation.cachedStats?.seriesInstanceUid;
+        if (existingseriesInstanceUid === undefined) {
+          const segs = Object.values(activeSegmentation.segments);
+          for (let j = 0; j < segs.length; j++) {
+            const seg = segs[j];
+            if (seg.cachedStats?.algorithmType !== undefined) {
+              existingseriesInstanceUid = seg.cachedStats.algorithmType;
+            }
+          }
+        }
+        if (existingseriesInstanceUid === currentDisplaySets.SeriesInstanceUID) {
+          existingSegments = activeSegmentation.segments || {};
+          segmentationId = activeSegmentation.segmentationId;
+          segImageIds = activeSegmentation.representationData.Labelmap.imageIds;
+          existing = true;
+        }
+      }
+
+      let url = `/monai/infer/segmentation?image=${currentDisplaySets.SeriesInstanceUID}&output=dicom_seg`;
+      let params = {
+        largest_cc: false,
+        result_extension: '.nii.gz',
+        result_dtype: 'uint16',
+        result_compress: false,
+        studyInstanceUID: currentDisplaySets.StudyInstanceUID,
+        restore_label_idx: false,
+        pos_points: [],
+        neg_points: [],
+        pos_boxes: [],
+        texts: [],
+        nninter: false,
+        medsam2: 'medsam2-anatomy',
+        medsam2_anatomy_targets: anatomyTargets.trim(),
+        medsam2_anatomy_modality: toolboxState.getAnatomyModality(),
+        medsam2_anatomy_ct_window: toolboxState.getAnatomyCtWindow(),
+      };
+
+      let data = MonaiLabelClient.constructFormData(params, null);
+
+      const segmentationPromise = axios.post(url, data, {
+        responseType: 'arraybuffer',
+        headers: {
+          accept: 'application/json, multipart/form-data',
+        },
+      });
+
+      uiNotificationService.show({
+        title: 'MedSAM2 Anatomy',
+        message: `Segmenting: ${anatomyTargets}...`,
+        type: 'info',
+        promise: segmentationPromise,
+        promiseMessages: {
+          loading: `Segmenting: ${anatomyTargets}...`,
+          success: () => 'MedSAM2 Anatomy Segmentation - Successful',
+          error: (error) => `MedSAM2 Anatomy Segmentation - Failed: ${error.message || 'Unknown error'}`,
+        },
+      });
+
+      try {
+        const response = await segmentationPromise;
+        if (response.status === 200) {
+          const ct = response.headers["content-type"] as string;
+
+          const { meta, seg } = await parseMultipart(response.data, ct);
+          const flipped = meta.flipped.toLowerCase() === "true";
+          const sam_elapsed = meta.sam_elapsed;
+          const prompt_info = meta.prompt_info;
+          const label_name = meta.label_name;
+          const new_arrayBuffer = new Uint8Array(seg);
+
+          let imageIds = currentDisplaySets.imageIds;
+          let merged_derivedImages = [];
+          let z_range: number[] = [];
+
+          if (segImageIds.length === 0) {
+            let derivedImages_new = await imageLoader.createAndCacheDerivedLabelmapImages(imageIds);
+            if (flipped) derivedImages_new.reverse();
+
+            for (let i = 0; i < derivedImages_new.length; i++) {
+              const voxelManager = derivedImages_new[i].voxelManager as csTypes.IVoxelManager<number>;
+              let scalarData = voxelManager.getScalarData();
+              const sliceData = new_arrayBuffer.slice(i * scalarData.length, (i + 1) * scalarData.length);
+              if (sliceData.some(v => v === 1)) {
+                voxelManager.setScalarData(sliceData.map(v => v === 1 ? segmentNumber : v));
+                z_range.push(flipped ? derivedImages_new.length - i - 1 : i);
+              }
+            }
+            if (flipped) derivedImages_new.reverse();
+            merged_derivedImages = derivedImages_new;
+          } else {
+            merged_derivedImages = segImageIds.map(imageId => cache.getImage(imageId));
+            if (flipped) merged_derivedImages.reverse();
+
+            for (let i = 0; i < merged_derivedImages.length; i++) {
+              const voxelManager = merged_derivedImages[i].voxelManager as csTypes.IVoxelManager<number>;
+              let scalarData = voxelManager.getScalarData();
+              const sliceData = new_arrayBuffer.slice(i * scalarData.length, (i + 1) * scalarData.length);
+              if (sliceData.some(v => v === 1)) {
+                voxelManager.setScalarData(sliceData.map((v, idx) => v === 1 ? segmentNumber : scalarData[idx]));
+                z_range.push(flipped ? merged_derivedImages.length - i - 1 : i);
+              }
+            }
+            if (flipped) merged_derivedImages.reverse();
+          }
+
+          const derivedImageIds = merged_derivedImages.map(image => image.imageId);
+
+          segments[segmentNumber] = {
+            segmentIndex: segmentNumber,
+            label: label_name,
+            locked: false,
+            active: false,
+            cachedStats: {
+              modifiedTime: utils.formatDate(Date.now(), 'YYYYMMDD'),
+              algorithmType: currentDisplaySets.SeriesInstanceUID,
+              algorithmName: "medsam2_anatomy_" + sam_elapsed,
+              description: prompt_info,
+              center: z_range.length > 0 ? z_range.reduce((sum, z) => sum + z, 0) / z_range.length : 0,
+            }
+          };
+
+          await postSegmentationProcessing({
+            activeViewportId,
+            segmentationId,
+            segmentNumber,
+            segments,
+            derivedImageIds,
+            currentDisplaySets,
+            imageIds,
+            existingSegments,
+            existing,
+            activeSegmentation,
+            currentImageIdIndex,
+            z_range,
+          });
+
+          const end = Date.now();
+          console.log(`MedSAM2 Anatomy time taken: ${(end - start)/1000} Seconds`);
+          return response;
+        }
+      } catch (error) {
+        console.error('MedSAM2 Anatomy segmentation error:', error);
+        throw error;
+      }
+    },
+
     async initNninter( options: {viewportId: string} = {viewportId: undefined} ){
 
       let { activeViewportId, viewports } = viewportGridService.getState();
@@ -2099,6 +2299,7 @@ const commandsModule = ({
     setAiToolActive: actions.setAiToolActive,
     runAiSegmentation: actions.runAiSegmentation,
     sam2: actions.sam2,
+    medsam2Anatomy: actions.medsam2Anatomy,
     initNninter: actions.initNninter,
     resetNninter: actions.resetNninter,
     medGemma: actions.medGemma,
