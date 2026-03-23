@@ -796,7 +796,7 @@ class BasicInferTask(InferTask):
                         else:
                             logger.info(f"Session preprocessed_image ready after {waited_time:.2f}s")
                     logger.info(f"Check queue size: {session.executor._work_queue.qsize()}")        
-                    with timeout_context(seconds=5):
+                    with timeout_context(seconds=60):
                         perform_callable()
                     return True
                 except Exception as e:
