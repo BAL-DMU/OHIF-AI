@@ -364,7 +364,7 @@ class MedSAM2API:
         mask_2d: Optional[np.ndarray] = None,
         anatomy_names: Optional[List[str]] = None,
         prior_segmentation_path: Optional[Union[str, Path]] = None,
-        ts_fast: bool = True,
+        ts_fast: bool = False,
         text_prompt_type: str = "bbox",
         num_prompt_slices: int = 1,
         score_threshold: float = 0.0,
@@ -602,7 +602,7 @@ class MedSAM2API:
         largest_cc: bool,
         quiet: bool,
         *,
-        ts_fast: bool = True,
+        ts_fast: bool = False,
         text_prompt_type: str = "bbox",
         num_prompt_slices: int = 1,
     ) -> Tuple[np.ndarray, Dict[str, Any]]:
@@ -709,6 +709,11 @@ class MedSAM2API:
             for p_idx in prompt_slices:
                 mask_2d_slice = anatomy_mask_3d[p_idx]
                 if not np.any(mask_2d_slice > 0):
+                    if not quiet:
+                        logger.warning(
+                            "  [text] anatomy=%s  slice=%d has empty mask — skipped",
+                            anatomy_name, p_idx,
+                        )
                     continue
 
                 if text_prompt_type == "mask":
@@ -722,6 +727,12 @@ class MedSAM2API:
                         nii_image, video_height, video_width,
                         bbox_for_slice, p_idx, score_thr, largest_cc,
                     )
+                fg = int(np.sum(seg_single > 0))
+                if not quiet:
+                    logger.info(
+                        "  [text] anatomy=%s  slice=%d/%d  seg_fg_voxels=%d",
+                        anatomy_name, p_idx, D, fg,
+                    )
                 per_slice_masks.append(seg_single)
 
             if per_slice_masks:
@@ -729,7 +740,19 @@ class MedSAM2API:
                     per_slice_masks,
                     (D, video_height, video_width),
                 )
+                merged_fg = int(np.sum(merged > 0))
+                if not quiet:
+                    logger.info(
+                        "  [text] anatomy=%s  majority_vote: %d masks → %d fg_voxels (label_id=%d)",
+                        anatomy_name, len(per_slice_masks), merged_fg, label_id,
+                    )
                 multi_label[merged > 0] = label_id
+            else:
+                if not quiet:
+                    logger.warning(
+                        "  [text] anatomy=%s  no valid per-slice masks produced",
+                        anatomy_name,
+                    )
 
         return multi_label, bboxes_info
 
@@ -737,16 +760,24 @@ class MedSAM2API:
     # TotalSegmentator prior (for text mode)
     # ------------------------------------------------------------------
 
+    _REGIONAL_Z_THRESHOLD_MM = 500.0
+
     def _run_totalsegmentator_prior(
         self,
         input_path: Path,
         anatomy_names: List[str],
         quiet: bool,
-        fast: bool = True,
+        fast: bool = False,
         modality: str = "CT",
         reference_image=None,
     ) -> Dict[str, np.ndarray]:
-        """Run TotalSegmentator to get per-anatomy binary masks."""
+        """Run TotalSegmentator to get per-anatomy binary masks.
+
+        For regional scans (Z-extent < 500 mm) the ROI-subset cropping model
+        reliably fails because the 6 mm rough-segmentation cannot detect
+        anatomy in partial-body volumes.  In that case we skip the ROI-subset
+        attempt and run full segmentation directly, saving ~20-40 s.
+        """
         try:
             from medsam2_anatomy.totalsegmentator_api import TotalSegmentatorAPI
         except ImportError:
@@ -764,49 +795,114 @@ class MedSAM2API:
         if not ts_names:
             return {}
 
-        import tempfile
-        tmp_dir = Path(tempfile.mkdtemp(prefix="medsam2_ts_prior_"))
+        import tempfile, shutil
 
         ts_task = "total_mr" if modality.upper() == "MRI" else "total"
         mode_label = "fast" if fast else "full"
+
+        _sitk = self._sitk
+        if reference_image is not None:
+            _size = reference_image.GetSize()
+            _spacing = reference_image.GetSpacing()
+        else:
+            _tmp_img = _sitk.ReadImage(str(input_path))
+            _size = _tmp_img.GetSize()
+            _spacing = _tmp_img.GetSpacing()
+
+        z_extent_mm = _size[2] * _spacing[2]
+        is_regional = z_extent_mm < self._REGIONAL_Z_THRESHOLD_MM
+
         if not quiet:
             logger.info(
                 "Running TotalSegmentator prior (%s mode, task=%s) for: %s",
                 mode_label, ts_task, ts_names,
             )
+            logger.info(
+                "  Volume size=%s  spacing=(%.2f, %.2f, %.2f)  Z-extent=%.1fmm  "
+                "scan_type=%s",
+                _size, _spacing[0], _spacing[1], _spacing[2],
+                z_extent_mm, "regional" if is_regional else "full-body",
+            )
 
         ts_api = TotalSegmentatorAPI()
-        ts_api.segment(
-            input_path=input_path,
-            output_path=tmp_dir,
-            task=ts_task,
-            fast=fast,
-            ml=False,
-            roi_subset=None,
-            quiet=quiet,
-        )
 
-        sitk = self._sitk
-        masks: Dict[str, np.ndarray] = {}
-        for ts_name in ts_names:
-            mask_path = tmp_dir / f"{ts_name}.nii.gz"
-            if mask_path.exists():
-                mask_img = sitk.ReadImage(str(mask_path))
-                if reference_image is not None:
-                    mask_img = sitk.Resample(
-                        mask_img, reference_image, sitk.Transform(),
-                        sitk.sitkNearestNeighbor, 0,
-                    )
-                arr = sitk.GetArrayFromImage(mask_img)
-                if np.any(arr > 0):
-                    masks[ts_name] = (arr > 0).astype(np.uint8)
-                    logger.info(
-                        "    TS prior: %-20s  fg_voxels=%d", ts_name, np.sum(arr > 0)
-                    )
+        def _read_masks(out_dir: Path) -> Dict[str, np.ndarray]:
+            result: Dict[str, np.ndarray] = {}
+            for ts_name in ts_names:
+                mask_path = out_dir / f"{ts_name}.nii.gz"
+                if mask_path.exists():
+                    mask_img = _sitk.ReadImage(str(mask_path))
+                    if reference_image is not None:
+                        mask_img = _sitk.Resample(
+                            mask_img, reference_image, _sitk.Transform(),
+                            _sitk.sitkNearestNeighbor, 0,
+                        )
+                    arr = _sitk.GetArrayFromImage(mask_img)
+                    if np.any(arr > 0):
+                        result[ts_name] = (arr > 0).astype(np.uint8)
+                        logger.info(
+                            "    TS prior: %-20s  fg_voxels=%d", ts_name, np.sum(arr > 0)
+                        )
+                    else:
+                        logger.warning("    TS prior: %-20s  EMPTY", ts_name)
                 else:
-                    logger.warning("    TS prior: %-20s  EMPTY", ts_name)
-            else:
-                logger.warning("    TS prior: %-20s  file not found", ts_name)
+                    logger.warning("    TS prior: %-20s  file not found", ts_name)
+            return result
+
+        def _cleanup(d: Path) -> None:
+            try:
+                shutil.rmtree(d, ignore_errors=True)
+            except Exception:
+                pass
+
+        if is_regional:
+            logger.info(
+                "  Regional scan detected — skipping ROI-subset cropping, "
+                "running full segmentation directly"
+            )
+            tmp_dir = Path(tempfile.mkdtemp(prefix="medsam2_ts_prior_full_"))
+            ts_api.segment(
+                input_path=input_path,
+                output_path=tmp_dir,
+                task=ts_task,
+                fast=fast,
+                ml=False,
+                roi_subset=None,
+                quiet=quiet,
+            )
+            masks = _read_masks(tmp_dir)
+            _cleanup(tmp_dir)
+        else:
+            tmp_dir = Path(tempfile.mkdtemp(prefix="medsam2_ts_prior_"))
+            ts_api.segment(
+                input_path=input_path,
+                output_path=tmp_dir,
+                task=ts_task,
+                fast=fast,
+                ml=False,
+                roi_subset=ts_names,
+                quiet=quiet,
+            )
+            masks = _read_masks(tmp_dir)
+            _cleanup(tmp_dir)
+
+            if not masks:
+                logger.warning(
+                    "ROI-subset cropping returned empty masks — "
+                    "retrying with roi_subset=None (full segmentation)"
+                )
+                tmp_dir = Path(tempfile.mkdtemp(prefix="medsam2_ts_prior_full_"))
+                ts_api.segment(
+                    input_path=input_path,
+                    output_path=tmp_dir,
+                    task=ts_task,
+                    fast=fast,
+                    ml=False,
+                    roi_subset=None,
+                    quiet=quiet,
+                )
+                masks = _read_masks(tmp_dir)
+                _cleanup(tmp_dir)
 
         return masks
 

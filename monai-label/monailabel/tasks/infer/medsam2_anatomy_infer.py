@@ -73,7 +73,7 @@ def run_medsam2_anatomy_segmentation(
     ct_window: str = "bone",
     text_prompt_type: str = "mask",
     num_prompt_slices: int = 3,
-    ts_fast: bool = True,
+    ts_fast: bool = False,
     dicom_image=None,
 ) -> Tuple[np.ndarray, Dict[str, Any]]:
     """Run MedSAM2 anatomy-prompt segmentation.
