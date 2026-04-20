@@ -495,6 +495,7 @@ class BasicInferTask(InferTask):
                 anatomy_targets=anatomy_targets,
                 modality=anatomy_modality,
                 ct_window=anatomy_ct_window,
+                ts_fast=False,
                 dicom_image=dicom_img,
             )
 
