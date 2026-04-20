@@ -23,7 +23,7 @@ export const primary3D = {
               value: true,
             },
           },
-          required: true,
+          required: false,
         },
       ],
     },

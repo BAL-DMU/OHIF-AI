@@ -38,7 +38,10 @@ export function Toolbox({ buttonSectionId, title, defaultOpen = true }: { button
   const [posNeg, setPosNeg] = useState(toolboxState.getPosNeg());
   const [refineNew, setRefineNew] = useState(toolboxState.getRefineNew());
   const [textPromptReplaceNew, setTextPromptReplaceNew] = useState(toolboxState.getTextPromptReplaceNew());
-  const [selectedModel, setSelectedModel] = useState<'nnInteractive' | 'sam2' | 'medsam2' | 'sam3'>(toolboxState.getSelectedModel());
+  const [selectedModel, setSelectedModel] = useState<'nnInteractive' | 'sam2' | 'medsam2' | 'sam3' | 'medsam2-anatomy'>(toolboxState.getSelectedModel());
+  const [anatomyModality, setAnatomyModality] = useState<'CT' | 'MRI'>(toolboxState.getAnatomyModality());
+  const [anatomyTargets, setAnatomyTargets] = useState(toolboxState.getAnatomyTargets());
+  const [anatomyCtWindow, setAnatomyCtWindow] = useState(toolboxState.getAnatomyCtWindow());
   const [medgemmaResult, setMedgemmaResult] = useState(toolboxState.getMedgemmaResult());
   const [medgemmaInstruction, setMedgemmaInstruction] = useState(toolboxState.getMedgemmaInstruction());
   const [medgemmaQuery, setMedgemmaQuery] = useState(toolboxState.getMedgemmaQuery());
@@ -220,10 +223,10 @@ export function Toolbox({ buttonSectionId, title, defaultOpen = true }: { button
         
         if (!isInputField) {
           event.preventDefault();
-          // Cycle through models: nnInteractive -> sam2 -> medsam2 -> sam3 -> nnInteractive
           const nextModel = selectedModel === 'nnInteractive' ? 'sam2' : 
                            selectedModel === 'sam2' ? 'medsam2' :
                            selectedModel === 'medsam2' ? 'sam3' :
+                           selectedModel === 'sam3' ? 'medsam2-anatomy' :
                            'nnInteractive';
           setSelectedModel(nextModel);
           toolboxState.setSelectedModel(nextModel);
@@ -351,6 +354,7 @@ export function Toolbox({ buttonSectionId, title, defaultOpen = true }: { button
           return (
             <React.Fragment key={sectionId}>
               {isAIToolBox && (
+                <>
                 <div className="flex justify-center items-center gap-4 py-2 px-1">
                    <div className="flex items-center gap-2">
                      <Label htmlFor="live-mode">Live Mode</Label>
@@ -393,13 +397,13 @@ export function Toolbox({ buttonSectionId, title, defaultOpen = true }: { button
                      <Select
                        value={selectedModel}
                        onValueChange={(value) => {
-                         const model = value as 'nnInteractive' | 'sam2' | 'medsam2' | 'sam3';
+                         const model = value as 'nnInteractive' | 'sam2' | 'medsam2' | 'sam3' | 'medsam2-anatomy';
                          setSelectedModel(model);
                          toolboxState.setSelectedModel(model);
                          console.log('Model selection:', model);
                        }}
                      >
-                       <SelectTrigger id="model-selection" className="w-[140px]">
+                       <SelectTrigger id="model-selection" className="w-[170px]">
                          <SelectValue placeholder="Select model" />
                        </SelectTrigger>
                        <SelectContent>
@@ -407,10 +411,86 @@ export function Toolbox({ buttonSectionId, title, defaultOpen = true }: { button
                          <SelectItem value="sam2">SAM2</SelectItem>
                          <SelectItem value="medsam2">MedSAM2</SelectItem>
                          <SelectItem value="sam3">SAM3</SelectItem>
+                         <SelectItem value="medsam2-anatomy">MedSAM2 Anatomy</SelectItem>
                        </SelectContent>
                      </Select>
                    </div>
                  </div>
+                 {selectedModel === 'medsam2-anatomy' && (
+                   <div className="flex flex-col gap-3 py-2 px-2 border-t border-primary/20">
+                     <div className="flex items-center gap-3">
+                       <div className="flex items-center gap-2">
+                         <Label htmlFor="anatomy-modality" className="text-xs whitespace-nowrap">Modality</Label>
+                         <Select
+                           value={anatomyModality}
+                           onValueChange={(value) => {
+                             const mod = value as 'CT' | 'MRI';
+                             setAnatomyModality(mod);
+                             toolboxState.setAnatomyModality(mod);
+                           }}
+                         >
+                           <SelectTrigger id="anatomy-modality" className="w-[80px]">
+                             <SelectValue />
+                           </SelectTrigger>
+                           <SelectContent>
+                             <SelectItem value="CT">CT</SelectItem>
+                             <SelectItem value="MRI">MRI</SelectItem>
+                           </SelectContent>
+                         </Select>
+                       </div>
+                       {anatomyModality === 'CT' && (
+                         <div className="flex items-center gap-2">
+                           <Label htmlFor="anatomy-ct-window" className="text-xs whitespace-nowrap">CT Window</Label>
+                           <Select
+                             value={anatomyCtWindow}
+                             onValueChange={(value) => {
+                               setAnatomyCtWindow(value);
+                               toolboxState.setAnatomyCtWindow(value);
+                             }}
+                           >
+                             <SelectTrigger id="anatomy-ct-window" className="w-[110px]">
+                               <SelectValue />
+                             </SelectTrigger>
+                             <SelectContent>
+                               <SelectItem value="bone">Bone</SelectItem>
+                               <SelectItem value="soft_tissue">Soft Tissue</SelectItem>
+                               <SelectItem value="lung">Lung</SelectItem>
+                               <SelectItem value="brain">Brain</SelectItem>
+                               <SelectItem value="liver">Liver</SelectItem>
+                             </SelectContent>
+                           </Select>
+                         </div>
+                       )}
+                     </div>
+                     <div className="flex flex-col gap-1">
+                       <Label htmlFor="anatomy-targets" className="text-xs">Anatomy Targets</Label>
+                       <input
+                         id="anatomy-targets"
+                         type="text"
+                         value={anatomyTargets}
+                         onChange={(e) => {
+                           setAnatomyTargets(e.target.value);
+                           toolboxState.setAnatomyTargets(e.target.value);
+                         }}
+                         placeholder="e.g. humerus, scapula_left, hip_right"
+                         className="text-sm bg-primary-dark border border-primary-main rounded p-2 text-white placeholder:text-primary-light"
+                       />
+                       <span className="text-[10px] text-primary-light">Comma-separated. Shorthand (e.g. &quot;humerus&quot;) expands to left + right.</span>
+                     </div>
+                     <Button
+                       variant="default"
+                       size="sm"
+                       onClick={() => {
+                         commandsManager?.run('medsam2Anatomy');
+                       }}
+                       disabled={!anatomyTargets || anatomyTargets.trim() === ''}
+                       className="w-full"
+                     >
+                       Run MedSAM2 Anatomy
+                     </Button>
+                   </div>
+                 )}
+                </>
                 )}
               {isTextPromptToolbox && (
                 <div className="flex justify-center items-center gap-4 py-2 px-1">

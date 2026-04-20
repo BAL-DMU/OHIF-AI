@@ -23,7 +23,7 @@ export const primaryAxial = {
               value: true,
             },
           },
-          required: true,
+          required: false,
         },
       ],
     },

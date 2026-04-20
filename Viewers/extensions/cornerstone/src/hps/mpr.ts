@@ -45,7 +45,7 @@ export const mpr: Types.HangingProtocol.Protocol = {
               value: true,
             },
           },
-          required: true,
+          required: false,
         },
       ],
     },
